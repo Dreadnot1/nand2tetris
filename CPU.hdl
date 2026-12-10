@@ -1,0 +1,85 @@
+// This file is part of www.nand2tetris.org
+// and the book "The Elements of Computing Systems"
+// by Nisan and Schocken, MIT Press.
+// File name: projects/5/CPU.hdl
+/**
+ * The Hack Central Processing unit (CPU).
+ * Parses the binary code in the instruction input and executes it according to the
+ * Hack machine language specification. In the case of a C-instruction, computes the
+ * function specified by the instruction. If the instruction specifies to read a memory
+ * value, the inM input is expected to contain this value. If the instruction specifies
+ * to write a value to the memory, sets the outM output to this value, sets the addressM
+ * output to the target address, and asserts the writeM output (when writeM = 0, any
+ * value may appear in outM).
+ * If the reset input is 0, computes the address of the next instruction and sets the
+ * pc output to that value. If the reset input is 1, sets pc to 0.
+ * Note: The outM and writeM outputs are combinational: they are affected by the
+ * instruction's execution during the current cycle. The addressM and pc outputs are
+ * clocked: although they are affected by the instruction's execution, they commit to
+ * their new values only in the next cycle.
+ */
+CHIP CPU {
+
+    IN  inM[16],         // M value input  (M = contents of RAM[A])
+        instruction[16], // Instruction for execution
+        reset;           // Signals whether to re-start the current
+                         // program (reset==1) or continue executing
+                         // the current program (reset==0).
+
+    OUT outM[16],        // M value output
+        writeM,          // Write to M? 
+        addressM[15],    // Address in data memory (of M)
+        pc[15];          // address of next instruction
+
+    PARTS:
+	// D register control bit
+    // C instruction starts with a 1 and has a dest of D
+    And(a= instruction[15], b= instruction[4], out= loadD);
+
+    // D register chip
+    DRegister(in= ALUout, load= loadD, out= Dregout);
+
+    // writeM control bit
+    And(a= instruction[15], b= instruction[3], out= writeM);
+
+    // Mux 16 for A reg control bit
+    Not(in= instruction[15], out= loadAMux);
+
+    // Mux16 for the A register
+    Mux16(a= ALUout, b= instruction, sel= loadAMux, out= toAreg);
+
+    // A register control bit
+    // A instruction[15] starts with 0, so use a Not gate.
+    // Then combine with C instructions using an Or gate.
+    // Not(use A instructions) OR use C instructions with an A dest
+    Not(in= instruction[15], out= AInstruct);
+    And(a= instruction[15], b= instruction[5], out= CInstruct);
+    Or(a= AInstruct, b= CInstruct, out= loadA);
+
+    // A register chip
+    ARegister(in= toAreg, load= loadA, out= Aregout, out[0..14]= addressM);
+
+    // ALU control bits are c1-c6
+    ALU(x= Dregout, y= toALU, zx= instruction[11], nx= instruction[10], zy= instruction[9], ny= instruction[8], f= instruction[7], no= instruction[6], out= outM, zr= zr, ng= ng, out= ALUout);
+
+    // ALU Mux16 control bit
+    And(a= instruction[15], b= instruction[12], out= loadALUMux);
+
+    // Mux16 for ALU input
+    Mux16(a= Aregout, b= inM, sel= loadALUMux, out= toALU);
+
+    // Program Counter jumps
+    And(a= zr, b= instruction[1], out= jeq);
+    And(a= ng, b= instruction[2], out= jlt);
+    Or(a= zr, b= ng, out= ZeroOrNeg);
+    Not(in= ZeroOrNeg, out= positive);
+    And(a= positive, b= instruction[0], out= jgt);
+    Or(a= jeq, b= jlt, out= jle);
+    Or(a= jle, b= jgt, out= jumptoA);
+    And(a= instruction[15], b= jumptoA, out= loadPC);
+    Not(in= loadPC, out= incPC);
+
+    // Program counter
+    PC(in= Aregout, load= loadPC, inc= incPC, reset= reset, out[0..14]= pc);
+    
+}
